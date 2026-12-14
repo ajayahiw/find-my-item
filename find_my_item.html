@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body style="margin:0">
+<title>FIND MY ITEM</title>
+<meta name="claude:search" content="Find My Item is a lost and found project website for an Arduino Bluetooth item finder. Send FIND, STOP, GUARD and STATUS commands, try a demo mode, keep a list of lost and found items, and read the parts list and wiring.">
+<style>
+:root{--bg:#1e242c;--card:#29313b;--glass:#29313b;--fg:#eef1f4;--mute:#aab4c0;--line:#404a57;--accent:#5a9cf0;--on:#0c1624;--alert:#ff9a62;color-scheme:dark}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,sans-serif;min-height:100vh;isolation:isolate}
+main{width:100%;min-height:100vh;align-content:start;padding-block:28px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+h1{font:700 2rem/1.15 system-ui,sans-serif;margin:0;color:var(--accent);text-wrap:balance}h2{font-size:1.15rem;margin:0 0 12px}p{margin:6px 0}
+#app{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}[hidden]{display:none!important}
+section{background:var(--glass);border:1px solid var(--line);border-radius:14px;padding:20px;min-width:0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+@media (min-width:900px){#app{grid-template-columns:repeat(2,minmax(0,1fr))}#app>.row,.wide{grid-column:1/-1}main{padding-inline:40px}}
+#auth{width:100%;max-width:480px;justify-self:center}#authForm{max-width:none!important}
+#results div{padding:10px 0;border-top:1px solid var(--line)}
+img.thumb{width:64px;height:64px;object-fit:cover;border-radius:8px;display:block}#results div{display:flex;gap:12px;align-items:center}
+.mute{color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,input,select{font:inherit;border-radius:8px;border:1px solid var(--line);padding:9px 14px;background:var(--card);color:var(--fg)}
+button{cursor:pointer}button.main{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+input{flex:1 1 160px;min-width:0}
+.radar{display:flex;gap:18px;align-items:center;margin-bottom:14px}
+.dot{width:54px;height:54px;border-radius:50%;background:var(--line);flex:none}
+.alarm .dot{background:var(--alert);animation:ping .6s infinite alternate}
+@keyframes ping{from{box-shadow:0 0 0 0 var(--alert);opacity:1}to{box-shadow:0 0 0 12px transparent;opacity:.4}}
+@media (prefers-reduced-motion:reduce){.alarm .dot{animation:none}}
+#log{font:13px/1.6 ui-monospace,monospace;background:var(--bg);border-radius:8px;padding:10px;height:130px;overflow:auto;margin-top:12px;white-space:pre-wrap}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;margin-top:12px}td,th{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+</style>
+<main>
+<header>
+<h1>FIND MY ITEM</h1>
+<p class="mute">Ring a lost item from your laptop using an Arduino and an HC-05 Bluetooth module.</p>
+</header>
+
+<section id="auth">
+<h2 id="authTitle">Sign in</h2>
+<form id="authForm" style="display:grid;gap:10px;max-width:360px">
+<input id="name" placeholder="Your name" aria-label="Your name" autocomplete="name" hidden>
+<input id="email" type="email" placeholder="Email" aria-label="Email" autocomplete="username" required>
+<input id="pass" type="password" placeholder="Password (6 or more characters)" aria-label="Password" autocomplete="current-password" minlength="6" required>
+<button class="main" id="authBtn">Sign in</button>
+</form>
+<p id="authMsg" role="alert" style="color:var(--alert)"></p>
+<button id="swap" type="button">New here? Create account</button>
+<p class="mute">Demo sign-in for this project. Accounts stay in this browser only, so do not use a real password.</p>
+</section>
+
+<div id="app" hidden>
+<div class="row" style="justify-content:space-between"><span id="who" style="min-width:0;overflow-wrap:anywhere"></span><button id="out" type="button">Sign out</button></div>
+<section class="wide">
+<h2>Search an item</h2>
+<div class="row"><input id="search" type="search" placeholder="Type item name or place, e.g. wallet" aria-label="Search an item"><button type="button" class="main" id="go">Search</button></div>
+<p id="count" class="mute" role="status"></p>
+<div id="results"></div>
+</section>
+<section id="panel">
+<h2>Control panel</h2>
+<div class="radar"><span class="dot" aria-hidden="true"></span><div><strong id="state" role="status">Alarm off</strong><div class="mute" id="mode">Demo mode: no device connected</div></div></div>
+<div class="row">
+<button class="main" id="connect">Connect device</button>
+<button data-cmd="FIND">Find item</button>
+<button data-cmd="STOP">Stop alarm</button>
+<button data-cmd="GUARD">Guard on</button>
+<button data-cmd="UNGUARD">Guard off</button>
+<button data-cmd="STATUS">Status</button>
+</div>
+<div id="log" aria-live="polite"></div>
+</section>
+
+<section>
+<h2>Lost and found register</h2>
+<p id="note" role="alert" style="color:var(--alert)"></p>
+<p class="mute">Each account has its own list, saved only in this browser.</p>
+<form id="form" class="row">
+<input id="item" placeholder="Item, e.g. black wallet" aria-label="Item" required>
+<input id="place" placeholder="Where" aria-label="Place" required>
+<select id="kind" aria-label="Type"><option>Lost</option><option>Found</option></select>
+<input id="date" type="date" aria-label="Date lost or found" required style="flex:0 1 170px">
+<label style="flex:1 1 100%">Photo (optional) <input id="photo" type="file" accept="image/*" style="width:100%"></label>
+<button class="main">Add item</button>
+</form>
+<div class="scroll"><table><thead><tr><th>Photo</th><th>Item</th><th>Place</th><th>Type</th><th>Date</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+</section>
+
+<section>
+<h2>Parts and wiring</h2>
+<div class="scroll"><table>
+<tr><th>Part</th><th>Connect to</th></tr>
+<tr><td>HC-05 VCC, GND</td><td>5V, GND</td></tr>
+<tr><td>HC-05 TXD</td><td>D10</td></tr>
+<tr><td>HC-05 RXD</td><td>D11 through 1 kΩ, with 2 kΩ from RXD to GND</td></tr>
+<tr><td>HC-05 STATE</td><td>D4</td></tr>
+<tr><td>Active buzzer</td><td>D8 and GND</td></tr>
+<tr><td>LED with 220 Ω</td><td>D7 and GND</td></tr>
+<tr><td>Push button</td><td>D2 and GND</td></tr>
+</table></div>
+<p class="mute">You also need an Arduino Uno or Nano, jumper wires and a 9 V battery.</p>
+</section>
+
+<section>
+<h2>How it works</h2>
+<p>The website sends a text command over Bluetooth. The Arduino reads it and switches the buzzer and LED. The push button silences the alarm once the item is found. In guard mode, losing the connection starts the alarm.</p>
+<p class="mute">Range is about 10 m. The detector helps you hear the item and does not report its location.</p>
+</section>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let writer=null,guard=false,alarm=false;
+const log=t=>{$('log').textContent+=t+'\n';$('log').scrollTop=1e9};
+function setAlarm(on){alarm=on;$('panel').classList.toggle('alarm',on);$('state').textContent=on?'Alarm ringing':'Alarm off'}
+function receive(line){
+  log('< '+line);
+  if(line.startsWith('Searching')||line==='Alarm: ON')setAlarm(true);
+  if(line.startsWith('Alarm OFF')||line.startsWith('Found')||line==='Alarm: OFF')setAlarm(false);
+}
+function demo(c){
+  if(c==='FIND')receive('Searching: buzzer ON');
+  else if(c==='STOP')receive('Alarm OFF');
+  else if(c==='GUARD'){guard=true;receive('Guard ON: alarm if connection is lost')}
+  else if(c==='UNGUARD'){guard=false;receive('Guard OFF')}
+  else{receive(alarm?'Alarm: ON':'Alarm: OFF');receive(guard?'Guard: ON':'Guard: OFF')}
+}
+async function send(c){
+  log('> '+c);
+  if(!writer)return demo(c);
+  try{await writer.write(new TextEncoder().encode(c+'\n'))}
+  catch(e){log('Send failed. Reconnect the device.')}
+}
+document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>send(b.dataset.cmd));
+$('connect').onclick=async()=>{
+  if(writer)return log('Already connected.');
+  if(!navigator.serial)return log('This browser cannot connect. Open the HTML file in Chrome or Edge on a laptop.');
+  try{
+    const port=await navigator.serial.requestPort();
+    await port.open({baudRate:9600});
+    writer=port.writable.getWriter();
+    $('mode').textContent='Device connected';
+    read(port);
+  }catch(e){log('Could not connect. Pair the HC-05, then pick its COM port. In a preview, download the HTML file instead.')}
+};
+async function read(port){
+  const reader=port.readable.getReader(),dec=new TextDecoder();
+  let buf='';
+  try{
+    for(;;){
+      const{value,done}=await reader.read();
+      if(done)break;
+      buf+=dec.decode(value,{stream:true});
+      const lines=buf.split('\n');buf=lines.pop();
+      lines.map(s=>s.trim()).filter(Boolean).forEach(receive);
+    }
+  }catch(e){}
+  writer=null;$('mode').textContent='Demo mode: device disconnected';
+  log('Connection lost.'+' If guard was on, the detector is ringing.');
+}
+const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch(e){return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let users=load('lfd-users',{}),user=null,items=[],signup=false;
+const save=()=>{try{localStorage.setItem('lfd-items-'+user,JSON.stringify(items));$('note').textContent=''}catch(e){$('note').textContent='Browser storage is full or blocked. This change will be lost on reload. Remove some items with photos.'}};
+async function shrink(file){
+  const img=await createImageBitmap(file),k=Math.min(1,480/Math.max(img.width,img.height));
+  const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',.7);
+}
+function thumb(i){
+  const m=document.createElement('img');m.className='thumb';m.src=i.photo;m.alt='Photo of '+i.item;return m;
+}
+async function hash(t){
+  const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));
+  return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+function enter(email){
+  user=email;store('lfd-session',email);
+  items=load('lfd-items-'+email,[{item:'Example: blue water bottle',place:'Library',kind:'Found',date:'14/12/2026'}]);
+  $('who').textContent='Signed in as '+users[email].name;
+  $('auth').hidden=true;$('app').hidden=false;$('search').value='';render();
+}
+function setMode(up){
+  signup=up;$('name').hidden=!up;$('name').required=up;$('authMsg').textContent='';
+  $('authTitle').textContent=$('authBtn').textContent=up?'Create account':'Sign in';
+  $('swap').textContent=up?'Already have an account? Sign in':'New here? Create account';
+}
+$('swap').onclick=()=>setMode(!signup);
+$('authForm').onsubmit=async e=>{
+  e.preventDefault();
+  const email=$('email').value.trim().toLowerCase(),pass=await hash(email+':'+$('pass').value);
+  const found=Object.hasOwn(users,email)?users[email]:null;
+  if(signup){
+    if(found)return $('authMsg').textContent='This email already has an account. Sign in instead.';
+    users[email]={name:$('name').value.trim()||email,pass};store('lfd-users',users);
+  }else if(!found||found.pass!==pass){
+    return $('authMsg').textContent='Email or password is wrong. New users should create an account first.';
+  }
+  e.target.reset();setMode(false);enter(email);
+};
+$('out').onclick=()=>{
+  if(alarm)send('STOP');
+  user=null;store('lfd-session',null);$('app').hidden=true;$('auth').hidden=false;$('log').textContent='';
+};
+function render(){
+  $('rows').replaceChildren(...items.map(i=>{
+    const tr=document.createElement('tr');
+    const cell=tr.insertCell();if(i.photo)cell.append(thumb(i));
+    [i.item,i.place,i.kind,i.date].forEach(v=>tr.insertCell().textContent=v);
+    const b=document.createElement('button');b.textContent='Remove';
+    b.onclick=()=>{items.splice(items.indexOf(i),1);save();render()};
+    tr.insertCell().append(b);return tr;
+  }));
+  find();
+}
+function find(){
+  const q=$('search').value.trim().toLowerCase();
+  const hits=q?items.filter(i=>(i.item+' '+i.place).toLowerCase().includes(q)):[];
+  $('count').textContent=!q?'':hits.length?hits.length+' item(s) found':'No item found with "'+q+'". Add it in the register below.';
+  $('results').replaceChildren(...hits.map(i=>{
+    const d=document.createElement('div');
+    if(i.photo)d.append(thumb(i));
+    d.append(i.item+' | '+i.kind+' at '+i.place+' | '+i.date);return d;
+  }));
+}
+const today=()=>{const d=new Date();$('date').value=new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+today();
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  const form=e.target,file=$('photo').files[0],owner=user;
+  let photo='';
+  if(file){try{photo=await shrink(file)}catch(err){$('note').textContent='This photo could not be read. Choose a JPG or PNG.';return}}
+  if(owner!==user)return;
+  items.unshift({item:$('item').value,place:$('place').value,kind:$('kind').value,photo,date:$('date').value.split('-').reverse().join('/')});
+  save();form.reset();today();render();
+};
+$('search').oninput=find;$('go').onclick=find;
+const last=load('lfd-session',null);
+if(last&&Object.hasOwn(users,last))enter(last);
+</script>
+</body>
+</html>
